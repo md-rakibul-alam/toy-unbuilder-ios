@@ -1,4 +1,5 @@
 # Builds the iPhone app on a Mac that GitHub provides, because Apple's tools do not run on Windows.
+# A Linux machine checks the game and makes the Xcode project; the Mac, which is scarcer, only compiles it.
 #   Every push:                  runs the checks and builds the app unsigned, to prove that it compiles.
 #   Actions > iOS > Run, upload: also signs it and sends it to TestFlight. Needs the settings listed in README.md.
 name: iOS
@@ -10,29 +11,30 @@ on:
 permissions: { contents: read }
 env:
   GODOT_VERSION: "4.8" # when changing this, also change the checksums, listed at github.com/godotengine/godot/releases
-  GODOT_SHA: dfeed8673bc0795672fd895cec7ec0b0a7fe11185b1bff75cfe9883af6f1868a
+  GODOT_SHA: df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893
   TEMPLATES_SHA: b8469c093e25fab3b78c8e3e12474cd962550116ba363eac7bb83adc9c730c78
 jobs:
-  build:
-    runs-on: macos-26
-    timeout-minutes: 45
+  project:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - name: Get Godot
         run: |
           base="https://github.com/godotengine/godot/releases/download/$GODOT_VERSION-stable/Godot_v$GODOT_VERSION-stable"
-          curl -fsSL -o "$RUNNER_TEMP/godot.zip" "${base}_macos.arm64.zip"
+          curl -fsSL -o "$RUNNER_TEMP/godot.zip" "${base}_linux.x86_64.zip"
           curl -fsSL -o "$RUNNER_TEMP/templates.zip" "${base}_export_templates.tpz"
-          echo "$GODOT_SHA  $RUNNER_TEMP/godot.zip" | shasum -a 256 -c
-          echo "$TEMPLATES_SHA  $RUNNER_TEMP/templates.zip" | shasum -a 256 -c
+          echo "$GODOT_SHA  $RUNNER_TEMP/godot.zip" | sha256sum -c
+          echo "$TEMPLATES_SHA  $RUNNER_TEMP/templates.zip" | sha256sum -c
           unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP"
-          to="$HOME/Library/Application Support/Godot/export_templates/$GODOT_VERSION.stable"
+          to="$HOME/.local/share/godot/export_templates/$GODOT_VERSION.stable"
           mkdir -p "$to"
           unzip -qj "$RUNNER_TEMP/templates.zip" templates/ios.zip templates/version.txt -d "$to"
           rm "$RUNNER_TEMP/templates.zip"
-          app=$(ls -d "$RUNNER_TEMP"/*.app | head -1)
-          "$app/Contents/MacOS/Godot" --version
-          echo "GODOT=$app/Contents/MacOS/Godot" >> "$GITHUB_ENV"
+          app=$(ls -d "$RUNNER_TEMP"/Godot_*x86_64 | head -1)
+          chmod +x "$app"
+          "$app" --version
+          echo "GODOT=$app" >> "$GITHUB_ENV"
       - name: Import and check the game
         run: |
           "$GODOT" --headless --path . --import
@@ -42,14 +44,28 @@ jobs:
           TEAM: ${{ vars.APPLE_TEAM_ID }}
           BUNDLE: ${{ vars.BUNDLE_ID }}
         run: |
-          sed -i '' "s/^application\/version=.*/application\/version=\"1.0.$GITHUB_RUN_NUMBER\"/" export_presets.cfg
-          if [ -n "$TEAM" ]; then sed -i '' "s/ABCDE12XYZ/$TEAM/" export_presets.cfg; fi
-          if [ -n "$BUNDLE" ]; then sed -i '' "s/com.example.toyunbuilder/$BUNDLE/" export_presets.cfg; fi
+          sed -i "s/^application\/version=.*/application\/version=\"1.0.$GITHUB_RUN_NUMBER\"/" export_presets.cfg
+          if [ -n "$TEAM" ]; then sed -i "s/ABCDE12XYZ/$TEAM/" export_presets.cfg; fi
+          if [ -n "$BUNDLE" ]; then sed -i "s/com.example.toyunbuilder/$BUNDLE/" export_presets.cfg; fi
       - name: Make the Xcode project
         run: |
           mkdir -p build
           "$GODOT" --headless --path . --export-release iOS build/ToyUnbuilder.ipa
           test -d build/ToyUnbuilder.xcodeproj
+          tar -czf project.tar.gz build
+          ls -lh project.tar.gz
+      - uses: actions/upload-artifact@v7
+        with: { name: xcode-project, path: project.tar.gz, retention-days: 3 }
+  build:
+    needs: project
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { name: xcode-project }
+      - run: |
+          tar -xzf project.tar.gz
+          xcodebuild -version
       - name: Build unsigned
         if: ${{ !inputs.upload }}
         run: |
