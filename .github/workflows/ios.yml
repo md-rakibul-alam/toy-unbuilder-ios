@@ -58,7 +58,7 @@ jobs:
         with: { name: xcode-project, path: project.tar.gz, retention-days: 3 }
   build:
     needs: project
-    runs-on: macos-26
+    runs-on: macos-26-intel # GitHub often runs out of its Apple-chip Macs (macos-26); both compile iPhone apps
     timeout-minutes: 45
     steps:
       - uses: actions/download-artifact@v8
