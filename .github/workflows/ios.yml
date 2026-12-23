@@ -9,24 +9,30 @@ on:
       upload: { description: Send to TestFlight, type: boolean, default: false }
 permissions: { contents: read }
 env:
-  GODOT_VERSION: "4.8"
+  GODOT_VERSION: "4.8" # when changing this, also change the checksums, listed at github.com/godotengine/godot/releases
+  GODOT_SHA: dfeed8673bc0795672fd895cec7ec0b0a7fe11185b1bff75cfe9883af6f1868a
+  TEMPLATES_SHA: b8469c093e25fab3b78c8e3e12474cd962550116ba363eac7bb83adc9c730c78
 jobs:
   build:
     runs-on: macos-26
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Get Godot
         run: |
           base="https://github.com/godotengine/godot/releases/download/$GODOT_VERSION-stable/Godot_v$GODOT_VERSION-stable"
-          curl -fsSL -o "$RUNNER_TEMP/godot.zip" "${base}_macos.universal.zip" &
+          curl -fsSL -o "$RUNNER_TEMP/godot.zip" "${base}_macos.arm64.zip"
           curl -fsSL -o "$RUNNER_TEMP/templates.zip" "${base}_export_templates.tpz"
-          wait
+          echo "$GODOT_SHA  $RUNNER_TEMP/godot.zip" | shasum -a 256 -c
+          echo "$TEMPLATES_SHA  $RUNNER_TEMP/templates.zip" | shasum -a 256 -c
           unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP"
           to="$HOME/Library/Application Support/Godot/export_templates/$GODOT_VERSION.stable"
           mkdir -p "$to"
           unzip -qj "$RUNNER_TEMP/templates.zip" templates/ios.zip templates/version.txt -d "$to"
-          echo "GODOT=$RUNNER_TEMP/Godot.app/Contents/MacOS/Godot" >> "$GITHUB_ENV"
+          rm "$RUNNER_TEMP/templates.zip"
+          app=$(ls -d "$RUNNER_TEMP"/*.app | head -1)
+          "$app/Contents/MacOS/Godot" --version
+          echo "GODOT=$app/Contents/MacOS/Godot" >> "$GITHUB_ENV"
       - name: Import and check the game
         run: |
           "$GODOT" --headless --path . --import
@@ -48,7 +54,8 @@ jobs:
         if: ${{ !inputs.upload }}
         run: |
           xcodebuild -project build/ToyUnbuilder.xcodeproj -scheme ToyUnbuilder -configuration Release -sdk iphoneos \
-            -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tail -40
+            -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build > build/xcode.log || { grep -E "error:|warning: .*(missing|not found)" build/xcode.log | head -40; tail -40 build/xcode.log; exit 1; }
+          tail -3 build/xcode.log; du -sh build/dd/Build/Products/Release-iphoneos/ToyUnbuilder.app
           test -d build/dd/Build/Products/Release-iphoneos/ToyUnbuilder.app
       - name: Sign and send to TestFlight
         if: ${{ inputs.upload }}
@@ -61,7 +68,7 @@ jobs:
           printf '%s' "$KEY" > "$RUNNER_TEMP/key.p8"
           auth=(-allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/key.p8" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER")
           xcodebuild -project build/ToyUnbuilder.xcodeproj -scheme ToyUnbuilder -configuration Release -destination 'generic/platform=iOS' \
-            -archivePath build/app.xcarchive DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Development" "${auth[@]}" archive | tail -40
+            -archivePath build/app.xcarchive DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Development" "${auth[@]}" archive > build/xcode.log || { grep -E "error:" build/xcode.log | head -40; tail -40 build/xcode.log; exit 1; }
           /usr/libexec/PlistBuddy -c "Add :method string app-store-connect" -c "Add :destination string upload" -c "Add :teamID string $TEAM" build/options.plist
           xcodebuild -exportArchive -archivePath build/app.xcarchive -exportOptionsPlist build/options.plist -exportPath build/out "${auth[@]}"
       - name: Remove the key
