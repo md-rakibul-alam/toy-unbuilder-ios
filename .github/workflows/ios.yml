@@ -1,0 +1,69 @@
+# Builds the iPhone app on a Mac that GitHub provides, because Apple's tools do not run on Windows.
+#   Every push:                  runs the checks and builds the app unsigned, to prove that it compiles.
+#   Actions > iOS > Run, upload: also signs it and sends it to TestFlight. Needs the settings listed in README.md.
+name: iOS
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      upload: { description: Send to TestFlight, type: boolean, default: false }
+permissions: { contents: read }
+env:
+  GODOT_VERSION: "4.8"
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get Godot
+        run: |
+          base="https://github.com/godotengine/godot/releases/download/$GODOT_VERSION-stable/Godot_v$GODOT_VERSION-stable"
+          curl -fsSL -o "$RUNNER_TEMP/godot.zip" "${base}_macos.universal.zip" &
+          curl -fsSL -o "$RUNNER_TEMP/templates.zip" "${base}_export_templates.tpz"
+          wait
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP"
+          to="$HOME/Library/Application Support/Godot/export_templates/$GODOT_VERSION.stable"
+          mkdir -p "$to"
+          unzip -qj "$RUNNER_TEMP/templates.zip" templates/ios.zip templates/version.txt -d "$to"
+          echo "GODOT=$RUNNER_TEMP/Godot.app/Contents/MacOS/Godot" >> "$GITHUB_ENV"
+      - name: Import and check the game
+        run: |
+          "$GODOT" --headless --path . --import
+          sh tests/run.sh
+      - name: Fill in team, bundle id and build number
+        env:
+          TEAM: ${{ vars.APPLE_TEAM_ID }}
+          BUNDLE: ${{ vars.BUNDLE_ID }}
+        run: |
+          sed -i '' "s/^application\/version=.*/application\/version=\"1.0.$GITHUB_RUN_NUMBER\"/" export_presets.cfg
+          if [ -n "$TEAM" ]; then sed -i '' "s/ABCDE12XYZ/$TEAM/" export_presets.cfg; fi
+          if [ -n "$BUNDLE" ]; then sed -i '' "s/com.example.toyunbuilder/$BUNDLE/" export_presets.cfg; fi
+      - name: Make the Xcode project
+        run: |
+          mkdir -p build
+          "$GODOT" --headless --path . --export-release iOS build/ToyUnbuilder.ipa
+          test -d build/ToyUnbuilder.xcodeproj
+      - name: Build unsigned
+        if: ${{ !inputs.upload }}
+        run: |
+          xcodebuild -project build/ToyUnbuilder.xcodeproj -scheme ToyUnbuilder -configuration Release -sdk iphoneos \
+            -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tail -40
+          test -d build/dd/Build/Products/Release-iphoneos/ToyUnbuilder.app
+      - name: Sign and send to TestFlight
+        if: ${{ inputs.upload }}
+        env:
+          KEY: ${{ secrets.ASC_KEY_P8 }}
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+          TEAM: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          printf '%s' "$KEY" > "$RUNNER_TEMP/key.p8"
+          auth=(-allowProvisioningUpdates -authenticationKeyPath "$RUNNER_TEMP/key.p8" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER")
+          xcodebuild -project build/ToyUnbuilder.xcodeproj -scheme ToyUnbuilder -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath build/app.xcarchive DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic CODE_SIGN_IDENTITY="Apple Development" "${auth[@]}" archive | tail -40
+          /usr/libexec/PlistBuddy -c "Add :method string app-store-connect" -c "Add :destination string upload" -c "Add :teamID string $TEAM" build/options.plist
+          xcodebuild -exportArchive -archivePath build/app.xcarchive -exportOptionsPlist build/options.plist -exportPath build/out "${auth[@]}"
+      - name: Remove the key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/key.p8"
