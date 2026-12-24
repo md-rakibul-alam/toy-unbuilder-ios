@@ -73,6 +73,13 @@ jobs:
             -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build > build/xcode.log || { grep -E "error:|warning: .*(missing|not found)" build/xcode.log | head -40; tail -40 build/xcode.log; exit 1; }
           tail -3 build/xcode.log; du -sh build/dd/Build/Products/Release-iphoneos/ToyUnbuilder.app
           test -d build/dd/Build/Products/Release-iphoneos/ToyUnbuilder.app
+          mkdir Payload
+          cp -R build/dd/Build/Products/Release-iphoneos/ToyUnbuilder.app Payload/
+          zip -qry ToyUnbuilder-unsigned.ipa Payload
+          ls -lh ToyUnbuilder-unsigned.ipa
+      - uses: actions/upload-artifact@v7
+        if: ${{ !inputs.upload }}
+        with: { name: ToyUnbuilder-unsigned, path: ToyUnbuilder-unsigned.ipa, retention-days: 30 }
       - name: Sign and send to TestFlight
         if: ${{ inputs.upload }}
         env:
