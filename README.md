@@ -9,7 +9,9 @@ The same game as `../toy-unbuilder` (the web version): 500 levels, 22 toys, 7 tw
 Apple's build tools only run on a Mac, so `.github/workflows/ios.yml` builds the app on one that GitHub provides.
 
 1. Put this folder in a GitHub repository (this folder must be the top level). Each push runs the checks and builds the app unsigned, which needs no Apple account.
-2. To install it, join the Apple Developer Program (paid yearly) and in App Store Connect register a bundle id, create the app, and make an API key with the App Manager role.
+2. To share it, join the Apple Developer Program (paid yearly). Then
+   - on developer.apple.com/account, under Certificates, Identifiers & Profiles, register an App ID (the bundle id) and your iPhone under Devices; signing needs at least one device
+   - on appstoreconnect.apple.com, add the app with that bundle id, and under Users and Access > Integrations make a team API key with **Admin** access (App Manager keys are reported to fail with "Cloud signing permission error")
 3. In the GitHub repository, Settings > Secrets and variables > Actions, add
    - variables: `APPLE_TEAM_ID` (10 characters), `BUNDLE_ID` (for example `com.yourname.toyunbuilder`)
    - secrets: `ASC_KEY_P8` (the text of the key file), `ASC_KEY_ID`, `ASC_ISSUER_ID`
